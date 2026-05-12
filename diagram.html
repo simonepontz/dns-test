@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CoreDNS / NGINX / HAProxy — Architecture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    background: #0f1117;
+    color: #e2e8f0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 48px 24px;
+    gap: 0;
+  }
+
+  h1 {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: #94a3b8;
+    text-transform: uppercase;
+    margin-bottom: 48px;
+  }
+
+  /* ── layout columns ── */
+  .diagram {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    width: 100%;
+    max-width: 860px;
+  }
+
+  .row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+  }
+
+  /* ── nodes ── */
+  .node {
+    border-radius: 10px;
+    padding: 14px 20px;
+    text-align: center;
+    border: 1px solid transparent;
+    min-width: 130px;
+  }
+
+  .node .label {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  .node .sub {
+    font-size: 10px;
+    margin-top: 4px;
+    opacity: 0.65;
+  }
+
+  .node .ip {
+    font-size: 10px;
+    margin-top: 6px;
+    opacity: 0.45;
+  }
+
+  /* node colours */
+  .client   { background: #1e293b; border-color: #475569; }
+  .haproxy  { background: #1a1f35; border-color: #4f6bbd; }
+  .nginx    { background: #0f2922; border-color: #10b981; }
+  .coredns  { background: #2d1f0f; border-color: #f59e0b; }
+  .api-node { background: #1a0f2e; border-color: #8b5cf6; }
+  .db-node  { background: #1a0f1a; border-color: #ec4899; }
+
+  /* ── connectors ── */
+  .arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    color: #475569;
+    font-size: 10px;
+  }
+
+  .arrow .line {
+    width: 2px;
+    background: #334155;
+    flex: 1;
+  }
+
+  .arrow .chevron { font-size: 14px; color: #64748b; line-height: 1; }
+  .arrow .note   { font-size: 9px; color: #64748b; letter-spacing: 0.04em; }
+
+  .spacer-v {
+    height: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+  }
+
+  .spacer-v .line {
+    width: 2px;
+    height: 100%;
+    background: #334155;
+  }
+
+  /* split arrow — one line in, two lines out */
+  .split {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+  }
+
+  .split-bar {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    width: 340px;
+    position: relative;
+    height: 28px;
+  }
+
+  .split-bar::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2px;
+    height: 28px;
+    background: #334155;
+  }
+
+  .split-bar::after {
+    content: '';
+    position: absolute;
+    top: 14px;
+    left: calc(50% - 85px);
+    width: 170px;
+    height: 2px;
+    background: #334155;
+  }
+
+  .split-legs {
+    display: flex;
+    justify-content: center;
+    gap: 170px;
+  }
+
+  .split-leg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 20px;
+  }
+
+  .split-leg .line {
+    width: 2px;
+    height: 100%;
+    background: #334155;
+  }
+
+  .split-leg .chevron { font-size: 14px; color: #64748b; line-height: 1; }
+
+  /* merge arrow — two lines in, one out */
+  .merge {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .merge-legs {
+    display: flex;
+    justify-content: center;
+    gap: 170px;
+  }
+
+  .merge-leg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 20px;
+  }
+
+  .merge-leg .line { width: 2px; height: 100%; background: #334155; }
+
+  .merge-bar {
+    position: relative;
+    width: 340px;
+    height: 28px;
+  }
+
+  .merge-bar::before {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2px;
+    height: 28px;
+    background: #334155;
+  }
+
+  .merge-bar::after {
+    content: '';
+    position: absolute;
+    bottom: 14px;
+    left: calc(50% - 85px);
+    width: 170px;
+    height: 2px;
+    background: #334155;
+  }
+
+  .merge-chevron { font-size: 14px; color: #64748b; line-height: 1; }
+
+  /* tri split — one → three */
+  .tri-split-bar {
+    position: relative;
+    width: 460px;
+    height: 28px;
+  }
+
+  .tri-split-bar::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 50%; transform: translateX(-50%);
+    width: 2px; height: 28px;
+    background: #334155;
+  }
+
+  .tri-split-bar::after {
+    content: '';
+    position: absolute;
+    top: 14px;
+    left: calc(50% - 130px);
+    width: 260px; height: 2px;
+    background: #334155;
+  }
+
+  .tri-split-legs {
+    display: flex;
+    justify-content: center;
+    gap: 130px;
+  }
+
+  .tri-split-leg {
+    display: flex; flex-direction: column; align-items: center;
+    height: 20px;
+  }
+
+  .tri-split-leg .line { width: 2px; height: 100%; background: #334155; }
+  .tri-split-leg .chevron { font-size: 14px; color: #64748b; line-height: 1; }
+
+  /* legend */
+  .legend {
+    margin-top: 56px;
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .legend-dot {
+    width: 10px; height: 10px;
+    border-radius: 3px;
+    border: 1px solid;
+  }
+
+  /* annotation badges */
+  .badge {
+    display: inline-block;
+    font-size: 9px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    margin-top: 5px;
+  }
+
+  .badge-green  { background: #064e3b; color: #6ee7b7; border: 1px solid #10b981; }
+  .badge-yellow { background: #451a03; color: #fcd34d; border: 1px solid #f59e0b; }
+  .badge-blue   { background: #1e1b4b; color: #a5b4fc; border: 1px solid #6366f1; }
+  .badge-pink   { background: #500724; color: #f9a8d4; border: 1px solid #ec4899; }
+</style>
+</head>
+<body>
+
+<h1>CoreDNS · NGINX · HAProxy — Local Demo Architecture</h1>
+
+<div class="diagram">
+
+  <!-- CLIENT -->
+  <div class="row">
+    <div class="node client">
+      <div class="label">curl / browser</div>
+      <div class="sub">api.service.local<br>api.db.local</div>
+      <div class="badge badge-blue">:80 via /etc/hosts</div>
+    </div>
+  </div>
+
+  <!-- client → haproxy -->
+  <div class="spacer-v" style="height:24px">
+    <div style="display:flex;flex-direction:column;align-items:center;height:100%">
+      <div class="line" style="width:2px;height:100%;background:#334155"></div>
+      <span style="font-size:14px;color:#64748b">▼</span>
+    </div>
+  </div>
+
+  <!-- HAPROXY -->
+  <div class="row">
+    <div class="node haproxy">
+      <div class="label">HAProxy</div>
+      <div class="sub">Cloud LB (simulated)</div>
+      <div class="ip">:80  ·  stats :8404</div>
+      <div class="badge badge-blue">health check every 2s</div>
+    </div>
+  </div>
+
+  <!-- haproxy → nginx split -->
+  <div style="height:28px;position:relative;width:340px">
+    <div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:2px;height:28px;background:#334155"></div>
+    <div style="position:absolute;top:14px;left:calc(50% - 85px);width:170px;height:2px;background:#334155"></div>
+  </div>
+  <div style="display:flex;justify-content:center;gap:170px;width:340px">
+    <div style="display:flex;flex-direction:column;align-items:center;height:20px">
+      <div style="width:2px;height:100%;background:#334155"></div>
+      <span style="font-size:14px;color:#64748b">▼</span>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:center;height:20px">
+      <div style="width:2px;height:100%;background:#334155"></div>
+      <span style="font-size:14px;color:#64748b">▼</span>
+    </div>
+  </div>
+
+  <!-- NGINX ROW -->
+  <div class="row" style="gap:60px">
+    <div class="node nginx">
+      <div class="label">nginx1</div>
+      <div class="sub">Virtual host router</div>
+      <div class="ip">172.20.0.30</div>
+      <div class="badge badge-green">active</div>
+    </div>
+    <div class="node nginx">
+      <div class="label">nginx2</div>
+      <div class="sub">Virtual host router</div>
+      <div class="ip">172.20.0.31</div>
+      <div class="badge badge-green">active</div>
+    </div>
+  </div>
+
+  <!-- nginx → merge → coredns -->
+  <div style="display:flex;justify-content:center;gap:170px;width:340px;margin-top:0">
+    <div style="display:flex;flex-direction:column;align-items:center;height:20px">
+      <div style="width:2px;height:100%;background:#334155"></div>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:center;height:20px">
+      <div style="width:2px;height:100%;background:#334155"></div>
+    </div>
+  </div>
+  <div style="position:relative;width:340px;height:28px">
+    <div style="position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:2px;height:28px;background:#334155"></div>
+    <div style="position:absolute;bottom:14px;left:calc(50% - 85px);width:170px;height:2px;background:#334155"></div>
+  </div>
+  <div style="display:flex;flex-direction:column;align-items:center">
+    <span style="font-size:14px;color:#64748b">▼</span>
+    <span style="font-size:9px;color:#475569;letter-spacing:.06em;margin-bottom:2px">DNS resolver · valid=5s</span>
+  </div>
+
+  <!-- COREDNS -->
+  <div class="row">
+    <div class="node coredns">
+      <div class="label">CoreDNS</div>
+      <div class="sub">service.local · db.local</div>
+      <div class="ip">172.20.0.10  ·  UDP 53</div>
+      <div class="badge badge-yellow">round-robin A records · TTL 10s</div>
+    </div>
+  </div>
+
+  <!-- coredns → tri split → api + db -->
+  <div style="display:flex;flex-direction:column;align-items:center">
+    <div style="width:2px;height:16px;background:#334155"></div>
+    <div style="position:relative;width:480px;height:20px">
+      <div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:2px;height:20px;background:#334155"></div>
+      <div style="position:absolute;top:10px;left:calc(50% - 150px);width:300px;height:2px;background:#334155"></div>
+    </div>
+    <div style="display:flex;justify-content:center;gap:300px;width:480px">
+      <div style="display:flex;flex-direction:column;align-items:center;height:18px">
+        <div style="width:2px;height:100%;background:#334155"></div>
+        <span style="font-size:14px;color:#64748b">▼</span>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;height:18px">
+        <div style="width:2px;height:100%;background:#334155"></div>
+        <span style="font-size:14px;color:#64748b">▼</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- API + DB zones side by side -->
+  <div class="row" style="align-items:flex-start;gap:40px">
+
+    <!-- API zone -->
+    <div style="display:flex;flex-direction:column;align-items:center;gap:0">
+      <div style="font-size:9px;color:#8b5cf6;letter-spacing:.08em;margin-bottom:6px">service.local</div>
+
+      <!-- api tri-split -->
+      <div style="position:relative;width:320px;height:20px">
+        <div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:2px;height:20px;background:#334155"></div>
+        <div style="position:absolute;top:10px;left:calc(50% - 100px);width:200px;height:2px;background:#334155"></div>
+      </div>
+      <div style="display:flex;justify-content:center;gap:100px;width:320px">
+        <div style="display:flex;flex-direction:column;align-items:center;height:16px">
+          <div style="width:2px;height:100%;background:#334155"></div>
+          <span style="font-size:13px;color:#64748b">▼</span>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;height:16px">
+          <div style="width:2px;height:100%;background:#334155"></div>
+          <span style="font-size:13px;color:#64748b">▼</span>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;height:16px">
+          <div style="width:2px;height:100%;background:#334155"></div>
+          <span style="font-size:13px;color:#64748b">▼</span>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:16px">
+        <div class="node api-node" style="min-width:88px;padding:10px 12px">
+          <div class="label" style="font-size:12px">api1</div>
+          <div class="ip">172.20.0.11</div>
+        </div>
+        <div class="node api-node" style="min-width:88px;padding:10px 12px">
+          <div class="label" style="font-size:12px">api2</div>
+          <div class="ip">172.20.0.12</div>
+        </div>
+        <div class="node api-node" style="min-width:88px;padding:10px 12px">
+          <div class="label" style="font-size:12px">api3</div>
+          <div class="ip">172.20.0.13</div>
+        </div>
+      </div>
+      <div style="font-size:9px;color:#6b21a8;margin-top:8px">SERVICE_TYPE=api</div>
+    </div>
+
+    <!-- DB zone -->
+    <div style="display:flex;flex-direction:column;align-items:center;gap:0">
+      <div style="font-size:9px;color:#ec4899;letter-spacing:.08em;margin-bottom:6px">db.local</div>
+
+      <div style="position:relative;width:320px;height:20px">
+        <div style="position:absolute;top:0;left:50%;transform:translateX(-50%);width:2px;height:20px;background:#334155"></div>
+        <div style="position:absolute;top:10px;left:calc(50% - 100px);width:200px;height:2px;background:#334155"></div>
+      </div>
+      <div style="display:flex;justify-content:center;gap:100px;width:320px">
+        <div style="display:flex;flex-direction:column;align-items:center;height:16px">
+          <div style="width:2px;height:100%;background:#334155"></div>
+          <span style="font-size:13px;color:#64748b">▼</span>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;height:16px">
+          <div style="width:2px;height:100%;background:#334155"></div>
+          <span style="font-size:13px;color:#64748b">▼</span>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:center;height:16px">
+          <div style="width:2px;height:100%;background:#334155"></div>
+          <span style="font-size:13px;color:#64748b">▼</span>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:16px">
+        <div class="node db-node" style="min-width:88px;padding:10px 12px">
+          <div class="label" style="font-size:12px">db1</div>
+          <div class="ip">172.20.0.21</div>
+        </div>
+        <div class="node db-node" style="min-width:88px;padding:10px 12px">
+          <div class="label" style="font-size:12px">db2</div>
+          <div class="ip">172.20.0.22</div>
+        </div>
+        <div class="node db-node" style="min-width:88px;padding:10px 12px">
+          <div class="label" style="font-size:12px">db3</div>
+          <div class="ip">172.20.0.23</div>
+        </div>
+      </div>
+      <div style="font-size:9px;color:#9d174d;margin-top:8px">SERVICE_TYPE=db</div>
+    </div>
+
+  </div>
+
+</div><!-- /diagram -->
+
+<!-- LEGEND -->
+<div class="legend">
+  <div class="legend-item">
+    <div class="legend-dot" style="background:#1e293b;border-color:#475569"></div>
+    Client
+  </div>
+  <div class="legend-item">
+    <div class="legend-dot" style="background:#1a1f35;border-color:#4f6bbd"></div>
+    HAProxy — health-checked LB
+  </div>
+  <div class="legend-item">
+    <div class="legend-dot" style="background:#0f2922;border-color:#10b981"></div>
+    NGINX — virtual host router
+  </div>
+  <div class="legend-item">
+    <div class="legend-dot" style="background:#2d1f0f;border-color:#f59e0b"></div>
+    CoreDNS — service discovery
+  </div>
+  <div class="legend-item">
+    <div class="legend-dot" style="background:#1a0f2e;border-color:#8b5cf6"></div>
+    API backends
+  </div>
+  <div class="legend-item">
+    <div class="legend-dot" style="background:#1a0f1a;border-color:#ec4899"></div>
+    DB backends
+  </div>
+</div>
+
+</body>
+</html>

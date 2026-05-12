@@ -1,0 +1,16 @@
+$ORIGIN db.local.
+$TTL 10
+
+@   IN SOA ns.db.local. admin.db.local. (
+        2024010101
+        3600
+        900
+        86400
+        10 )
+
+@       IN NS   ns.db.local.
+ns      IN A    172.20.0.10
+
+api     IN A    172.20.0.21
+api     IN A    172.20.0.22
+api     IN A    172.20.0.23

@@ -1,0 +1,16 @@
+$ORIGIN service.local.
+$TTL 10
+
+@   IN SOA ns.service.local. admin.service.local. (
+        2024010102
+        3600
+        900
+        86400
+        10 )
+
+@       IN NS   ns.service.local.
+ns      IN A    172.20.0.10
+
+api     IN A    172.20.0.11
+api     IN A    172.20.0.12
+api     IN A    172.20.0.13
